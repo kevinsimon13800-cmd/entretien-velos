@@ -189,14 +189,24 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 /* ---------- Données ---------- */
 const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-3);
 function freshState(){
-  return {v:1,rev:0,pct:75,
-    bikes:[{id:'b1',name:'Mon vélo',km:0,log:[]},{id:'b2',name:'Vélo compagne',km:0,log:[]}],
-    ops:[]};
+  return {v:2,rev:0,pct:75,
+    bikes:[{id:'b1',name:'Mon vélo',km:0,log:[],ops:[]},{id:'b2',name:'Vélo compagne',km:0,log:[],ops:[]}]};
+}
+/* Chaque vélo a ses propres opérations. Ancien format (liste commune) : recopiée dans chaque vélo. */
+function migrate(r){
+  if(!r||!Array.isArray(r.bikes))return null;
+  const shared=Array.isArray(r.ops)?r.ops:[];
+  r.bikes.forEach(b=>{
+    if(!Array.isArray(b.log))b.log=[];
+    if(!Array.isArray(b.ops))b.ops=shared.map(o=>({...o}));
+  });
+  delete r.ops;r.v=2;
+  return r;
 }
 let state=freshState();
 let ui={bike:'b1',tab:'home',filter:'all'};
 const LS='velo-state-v2',LSUI='velo-ui-v1';
-try{const s=JSON.parse(localStorage.getItem(LS)||'null');if(s&&s.bikes&&s.ops)state=s;}catch(e){}
+try{const s=JSON.parse(localStorage.getItem(LS)||'null');{const m=migrate(s);if(m)state=m;}}catch(e){}
 try{const u=JSON.parse(localStorage.getItem(LSUI)||'null');if(u){ui.bike=u.bike||ui.bike;ui.tab=u.tab||ui.tab;}}catch(e){}
 if(!state.bikes.some(b=>b.id===ui.bike))ui.bike=state.bikes[0].id;
 
@@ -348,7 +358,7 @@ async function pushRemote(){
   else if(ui.tab==='set')render();
 }
 function adopt(r){
-  if(!r||!r.bikes||!r.ops)return;
+  r=migrate(r);if(!r)return;
   state=r;
   if(!state.bikes.some(b=>b.id===ui.bike))ui.bike=state.bikes[0].id;
   try{localStorage.setItem(LS,JSON.stringify(state));}catch(e){}
@@ -401,9 +411,9 @@ function entrySheet(opts){
   openSheet((sheet,close)=>{
     sheet.append(el('h3',null,isNew?'Noter un entretien':'Modifier l’entretien'),el('p',{class:'sub'},b.name));
     const sel=el('select',{class:'in',id:'e-op'});
-    const sorted=[...state.ops].sort((x,y)=>opLabel(x).localeCompare(opLabel(y),'fr'));
+    const sorted=[...b.ops].sort((x,y)=>opLabel(x).localeCompare(opLabel(y),'fr'));
     for(const o of sorted)sel.append(el('option',{value:o.id},opLabel(o)));
-    const orphan=e&&!(e.opId&&state.ops.some(o=>o.id===e.opId));
+    const orphan=e&&!(e.opId&&b.ops.some(o=>o.id===e.opId));
     if(orphan)sel.append(el('option',{value:'__keep'},e.label||'Opération supprimée'));
     const date=el('input',{class:'in',id:'e-date',type:'date',value:e?e.date:today()});
     const km=el('input',{class:'in',id:'e-km',type:'number',inputmode:'numeric',min:'0',step:'1',value:e?e.km:b.km});
@@ -423,7 +433,7 @@ function entrySheet(opts){
       if(!date.value){err.textContent='Choisis une date.';return}
       if(km.value===''||!(kmv>=0)){err.textContent='Saisis le kilométrage.';return}
       let opId=null,label=e?e.label:'';
-      if(sel.value!=='__keep'){opId=sel.value;label=opLabel(state.ops.find(o=>o.id===opId));}
+      if(sel.value!=='__keep'){opId=sel.value;label=opLabel(b.ops.find(o=>o.id===opId));}
       const data={date:date.value,km:Math.round(kmv),opId,label,note:note.value.trim()};
       if(isNew)b.log.push({id:uid(),...data});else Object.assign(e,data);
       if(data.km>b.km)b.km=data.km;
@@ -458,10 +468,10 @@ function detailSheet(op){
 
 /* ---------- Édition d'une opération ---------- */
 function opSheet(op){
-  const isNew=!op;
-  const comps=[...new Set(state.ops.map(o=>o.comp))].sort((a,b)=>a.localeCompare(b,'fr'));
+  const isNew=!op,b=bike();
+  const comps=[...new Set(b.ops.map(o=>o.comp))].sort((a,b)=>a.localeCompare(b,'fr'));
   openSheet((sheet,close)=>{
-    sheet.append(el('h3',null,isNew?'Nouvelle opération':'Modifier l’opération'),el('p',{class:'sub'},'Définis ce que tu fais et à quelle fréquence.'));
+    sheet.append(el('h3',null,isNew?'Nouvelle opération':'Modifier l’opération'),el('p',{class:'sub'},b.name+' · définis ce que tu fais et à quelle fréquence.'));
     const dl=el('datalist',{id:'comps'},comps.map(c=>el('option',{value:c})));
     const comp=el('input',{class:'in',id:'o-comp',list:'comps',placeholder:'Ex. Chaîne',maxlength:'60',value:op?op.comp:''});
     const name=el('input',{class:'in',id:'o-op',placeholder:'Ex. Graissage',maxlength:'80',value:op?op.op:''});
@@ -481,11 +491,11 @@ function opSheet(op){
       if(!c&&!n){err.textContent='Donne au moins un nom.';return}
       if(!(k>0)&&!(m>0)){err.textContent='Indique un intervalle en km ou en mois.';return}
       const data={comp:c,op:n,km:k>0?k:null,months:m>0?m:null};
-      if(isNew)state.ops.push({id:uid(),...data});else Object.assign(op,data);
+      if(isNew)b.ops.push({id:uid(),...data});else Object.assign(op,data);
       persist();close();render();toast('Opération enregistrée');
     }},'Enregistrer'));
     if(!isNew)row.append(confirmButton('Supprimer l’opération','Confirmer la suppression',()=>{
-      state.ops=state.ops.filter(o=>o.id!==op.id);persist();close();render();toast('Opération supprimée (l’historique reste)');}));
+      b.ops=b.ops.filter(o=>o.id!==op.id);persist();close();render();toast('Opération supprimée (l’historique reste)');}));
     row.append(el('button',{class:'btn ghost',type:'button',onclick:close},'Annuler'));
     sheet.append(row);
   });
@@ -516,7 +526,7 @@ function fitKm(inp){
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{const i=document.getElementById('km');if(i)fitKm(i)});
 function viewHome(main){
   const b=bike(),now=today(),pct=state.pct/100;
-  const rows=state.ops.map(op=>({op,s:statusOf(b,op,pct,now)}));
+  const rows=b.ops.map(op=>({op,s:statusOf(b,op,pct,now)}));
   const cnt={due:0,soon:0,ok:0};rows.forEach(r=>{if(cnt[r.s.key]!==undefined)cnt[r.s.key]++});
   const km=el('input',{id:'km',oninput:e=>fitKm(e.target),type:'number',inputmode:'numeric',min:'0',step:'1',value:b.km,'aria-label':'Kilométrage actuel de '+b.name,
     onchange:e=>{const v=Math.round(Number(e.target.value));if(!(v>=0)){e.target.value=b.km;return}b.km=v;persist();render();toast('Kilométrage mis à jour')}});
@@ -558,7 +568,7 @@ function viewHome(main){
 function viewLog(main){
   const b=bike();
   const used=[...new Set(b.log.map(e=>e.opId||'__'+e.label))];
-  const labelFor=e=>{const o=e.opId&&state.ops.find(x=>x.id===e.opId);return o?opLabel(o):(e.label||'Opération')};
+  const labelFor=e=>{const o=e.opId&&b.ops.find(x=>x.id===e.opId);return o?opLabel(o):(e.label||'Opération')};
   const opts=[el('option',{value:'all'},'Toutes les opérations')];
   const seen=new Map();b.log.forEach(e=>{const k=e.opId||'__'+e.label;if(!seen.has(k))seen.set(k,labelFor(e))});
   [...seen.entries()].sort((a,c)=>a[1].localeCompare(c[1],'fr')).forEach(([k,l])=>opts.push(el('option',{value:k},l)));
@@ -600,8 +610,8 @@ function viewSettings(main){
   state.bikes.forEach((b,i)=>names.append(el('div',{class:'field'},el('label',{for:'bn'+i},'Vélo '+(i+1)),
     el('input',{class:'in',id:'bn'+i,value:b.name,maxlength:'30',onchange:e=>{const v=e.target.value.trim();if(!v){e.target.value=b.name;return}b.name=v;persist();renderSeg();toast('Nom enregistré')}}))));
   main.append(names);
-  const ops=el('section',{class:'card set'},el('h3',null,'Opérations et échéances'),el('p',null,'Valables pour les deux vélos. Touche une ligne pour la modifier.'));
-  const groups=new Map();state.ops.forEach(o=>{const k=o.comp||'Autres';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)});
+  const ops=el('section',{class:'card set'},el('h3',null,'Opérations et échéances · '+bike().name),el('p',null,'Propres à ce vélo : change de vélo en haut pour régler l’autre. Touche une ligne pour la modifier.'));
+  const groups=new Map();bike().ops.forEach(o=>{const k=o.comp||'Autres';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)});
   [...groups.entries()].sort((a,c)=>a[0].localeCompare(c[0],'fr')).forEach(([k,list])=>{
     ops.append(el('div',{class:'grp'},el('span',{class:'ic'},compIcon(k)),k));
     list.forEach(o=>ops.append(el('button',{class:'opset',type:'button',onclick:()=>opSheet(o)},
@@ -621,7 +631,7 @@ function viewSettings(main){
         catch(e){ta.value=txt;ta.focus();ta.select();toast('Texte sélectionné : copie-le')}}},'Copier la sauvegarde'),
       ta,
       el('button',{class:'btn ghost',type:'button',onclick:()=>{
-        try{const r=JSON.parse(ta.value);if(!r||!Array.isArray(r.bikes)||!Array.isArray(r.ops))throw 0;
+        try{const r=migrate(JSON.parse(ta.value));if(!r)throw 0;
           r.rev=Date.now();state=r;if(!state.bikes.some(b=>b.id===ui.bike))ui.bike=state.bikes[0].id;persist();render();toast('Sauvegarde restaurée')}
         catch(e){err.textContent='Ce texte n’est pas une sauvegarde valide.'}}},'Restaurer depuis le texte collé')),err);
   main.append(bk);
